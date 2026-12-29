@@ -95,6 +95,18 @@ class CalendarEventTest extends TestCase
                 'foreignModel' => null,
                 'foreignField' => null
             ],
+            'teamsProperties' => [
+                'readOnly' => false,
+                'dataType' => ['string'],
+                'foreignModel' => null,
+                'foreignField' => null
+            ],
+            'onlineMeetingId' => [
+                'readOnly' => false,
+                'dataType' => ['string'],
+                'foreignModel' => null,
+                'foreignField' => null
+            ],
             'type' => [
                 'readOnly' => false,
                 'dataType' => ['string'],
@@ -440,6 +452,39 @@ class CalendarEventTest extends TestCase
         $request = $builder->update(CalendarEvent::class, ['teamsMeetingUrl' => null], ['id' => 'i', 'changeKey' => 'c'], $params);
         $delete = $request->ItemChanges->ItemChange[0]->Updates->DeleteItemField[0];
         $this->assertEquals('SkypeTeamsMeetingUrl', $delete->ExtendedFieldURI->PropertyName);
+    }
+
+    public function testTeamsMeetingIds()
+    {
+        $event = new CalendarEvent([
+            'teamsMeetingUrl' => 'https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40thread.v2/0'
+                . '?context=%7b%22Tid%22%3a%22tenant%22%2c%22Oid%22%3a%22organizer%22%7d'
+        ]);
+        $event->beforeSave(true);
+
+        $this->assertStringContainsString('"cid":"19:meeting_abc@thread.v2"', $event->teamsProperties);
+        $this->assertEquals('1*organizer*0**19:meeting_abc@thread.v2', base64_decode($event->onlineMeetingId));
+
+        $params = [];
+        $request = $event::getDb()->getQueryBuilder()->insert(
+            CalendarEvent::class,
+            $event->getDirtyAttributes(),
+            $params
+        );
+        $names = [];
+        foreach ($request->Items->CalendarItem[0]->ExtendedProperty as $property) {
+            $names[] = $property->ExtendedFieldURI->PropertyName;
+        }
+        $this->assertEqualsCanonicalizing(
+            ['SkypeTeamsMeetingUrl', 'SkypeTeamsProperties', 'KeyboardMeetingId'],
+            $names
+        );
+
+        // Short links don't contain the ids
+        $event = new CalendarEvent(['teamsMeetingUrl' => 'https://teams.microsoft.com/meet/123456?p=x']);
+        $event->beforeSave(true);
+        $this->assertNull($event->teamsProperties);
+        $this->assertNull($event->onlineMeetingId);
     }
 
     public function testQueryBuilderDelete()

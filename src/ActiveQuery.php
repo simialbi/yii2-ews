@@ -80,7 +80,7 @@ class ActiveQuery extends Query implements ActiveQueryInterface
             return [];
         }
 
-
+        /** @var ActiveRecord[] $models */
         $models = $this->createModels($this->mapAttributes($rows));
 //        if (!empty($this->join) && $this->indexBy === null) {
 //            $models = $this->removeDuplicatedModels($models);

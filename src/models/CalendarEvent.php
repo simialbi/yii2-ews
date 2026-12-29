@@ -23,6 +23,7 @@ use simialbi\yii2\ews\ActiveRecord;
 use simialbi\yii2\ews\recurrence\transformers\ExchangeTransformer;
 use yii\base\InvalidConfigException;
 use yii\behaviors\AttributeTypecastBehavior;
+use yii\helpers\Json;
 
 /**
  * Class CalendarEvent
@@ -40,6 +41,8 @@ use yii\behaviors\AttributeTypecastBehavior;
  * @property string $location => Location
  * @property string $teamsMeetingUrl join url of a Teams meeting. Setting it adds a join link to the body, sets the
  * location (if empty) and marks the event as Teams meeting.
+ * @property string $teamsProperties JSON with the chat thread of the meeting, derived from `teamsMeetingUrl`
+ * @property string $onlineMeetingId id of the online meeting, derived from `teamsMeetingUrl`
  * @property string $type => CalendarItemType
  * @property string|\Recurr\Rule $recurrence => \jamesiarmes\PhpEws\Type\RecurrenceType:Recurrence
  * @property-read boolean $isRecurring => IsRecurring
@@ -74,8 +77,12 @@ class CalendarEvent extends ActiveRecord
      */
     public static function extendedProperties(): array
     {
-        // This property makes Outlook show the "Join" button
-        return ['teamsMeetingUrl' => 'SkypeTeamsMeetingUrl'];
+        // These properties are undocumented, Outlook and the Teams add-in use them to recognize a Teams meeting
+        return [
+            'teamsMeetingUrl' => 'SkypeTeamsMeetingUrl',
+            'teamsProperties' => 'SkypeTeamsProperties',
+            'onlineMeetingId' => 'KeyboardMeetingId'
+        ];
     }
 
     /**
@@ -130,10 +137,7 @@ class CalendarEvent extends ActiveRecord
      */
     public function beforeSave($insert): bool
     {
-        if (
-            $this->isAttributeChanged('teamsMeetingUrl', false)
-            || ($this->teamsMeetingUrl && $this->isAttributeChanged('body', false))
-        ) {
+        if ($this->isAttributeChanged('teamsMeetingUrl', false) || ($this->teamsMeetingUrl && $this->isAttributeChanged('body', false))) {
             $this->applyTeamsMeeting($insert);
         }
         if ($this->isAttributeChanged('body', false)) {
@@ -262,6 +266,8 @@ class CalendarEvent extends ActiveRecord
                 $this->format = $event->format;
             }
         }
+        // The body is null if the event has no text yet
+        $body = (string)$body;
         $this->format = $this->format ?: BodyTypeType::HTML;
         $isHtml = $this->format === BodyTypeType::HTML;
 
@@ -291,5 +297,38 @@ class CalendarEvent extends ActiveRecord
         }
 
         $this->body = $body;
+
+        [$threadId, $organizerId] = self::parseTeamsMeetingUrl((string)$url);
+        $this->teamsProperties = $threadId === null ? null : Json::encode([
+            'cid' => $threadId,
+            'private' => true,
+            'type' => 0,
+            'mid' => 0,
+            'rid' => 0,
+            'uid' => null
+        ]);
+        // Same format as the id of an online meeting in Microsoft Graph
+        $this->onlineMeetingId = $organizerId === null ? null : base64_encode("1*$organizerId*0**$threadId");
+    }
+
+    /**
+     * Join links look like `.../l/meetup-join/{threadId}/0?context={"Tid":"...","Oid":"{organizerId}"}`.
+     * Short links (`.../meet/...`) don't contain these ids.
+     *
+     * @param string $url
+     *
+     * @return array thread id and organizer id, null if not part of the url
+     */
+    private static function parseTeamsMeetingUrl(string $url): array
+    {
+        if (!preg_match('#/l/meetup-join/([^/?]+)#', $url, $matches)) {
+            return [null, null];
+        }
+        $threadId = rawurldecode($matches[1]);
+
+        parse_str((string)parse_url($url, PHP_URL_QUERY), $query);
+        $context = json_decode((string)($query['context'] ?? ''), true);
+
+        return [$threadId, $context['Oid'] ?? null];
     }
 }

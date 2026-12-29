@@ -53,6 +53,7 @@ To use this extension, configure ews component in your application config:
 ## Teams meetings
 Set `teamsMeetingUrl` on a `CalendarEvent` with an existing meeting url; join link, location and the property
 Outlook needs for its "Join" button are added when saving. The meeting itself is not created by this extension.
+Use the classic join link (`.../l/meetup-join/...`), short `.../meet/...` links don't contain the meeting ids.
 
 ```php
 $event = new CalendarEvent([
@@ -70,7 +71,7 @@ Extend `simialbi\yii2\ews\ActiveRecord`, implement `modelName()` and describe th
 comment (`@property type $attribute => EwsField`). Field URIs used in queries are derived from the EWS field and
 `uriPrefixes()`. Override the other static methods of `ActiveRecord` if the type needs special requests.
 
-## Upgrading to 2.0
+## Upgrading to 1.0
 * Paging uses `IndexedPageView`, `offset()` is now the number of records to skip.
 * Queries return all item and folder types the server sends, not only the first one.
 * Unknown attributes, unsupported operators, `count()` and `exists()` throw an exception instead of being ignored.
