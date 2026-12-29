@@ -343,6 +343,7 @@ class CalendarEventTest extends TestCase
         $event->format = 'HTML';
         $event->start = $startDate;
         $event->end = $endDate;
+        $event->location = '';
         $event->requiredAttendees = [
             new Attendee(['name' => 'John Doe', 'email' => 'john.doe@example.com']),
             new Attendee(['name' => 'Jane Doe', 'email' => 'jane.doe@example.com'])
@@ -368,11 +369,11 @@ class CalendarEventTest extends TestCase
         $this->assertInstanceOf('jamesiarmes\PhpEws\Type\ItemChangeType', $request->ItemChanges->ItemChange[0]);
         $this->assertInstanceOf('jamesiarmes\PhpEws\Type\ItemIdType', $request->ItemChanges->ItemChange[0]->ItemId);
         $this->assertEquals('AAajslgkha32394isdg==', $request->ItemChanges->ItemChange[0]->ItemId->Id);
-        $this->assertEquals('7007ACC7-3202-11D1-AAD2-00805FC1270E', $request->ItemChanges->ItemChange[0]->ItemId->ChangeKey);
+        $this->assertEquals(null, $request->ItemChanges->ItemChange[0]->ItemId->ChangeKey);
         $updates = $request->ItemChanges->ItemChange[0]->Updates;
         $this->assertInstanceOf('jamesiarmes\PhpEws\ArrayType\NonEmptyArrayOfItemChangeDescriptionsType', $updates);
         $this->assertIsArray($updates->SetItemField);
-        $this->assertCount(5, $updates->SetItemField);
+        $this->assertCount(6, $updates->SetItemField);
         foreach ($updates->SetItemField as $update) {
             $this->assertInstanceOf('jamesiarmes\PhpEws\Type\SetItemFieldType', $update);
             $this->assertInstanceOf('jamesiarmes\PhpEws\Type\PathToUnindexedFieldType', $update->FieldURI);

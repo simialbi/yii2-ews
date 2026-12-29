@@ -16,6 +16,7 @@ use jamesiarmes\PhpEws\ArrayType\NonEmptyArrayOfItemChangesType;
 use jamesiarmes\PhpEws\Enumeration\AffectedTaskOccurrencesType;
 use jamesiarmes\PhpEws\Enumeration\CalendarItemCreateOrDeleteOperationType;
 use jamesiarmes\PhpEws\Enumeration\CalendarItemUpdateOperationType;
+use jamesiarmes\PhpEws\Enumeration\ConflictResolutionType;
 use jamesiarmes\PhpEws\Enumeration\DefaultShapeNamesType;
 use jamesiarmes\PhpEws\Enumeration\DisposalType;
 use jamesiarmes\PhpEws\Enumeration\DistinguishedFolderIdNameType;
@@ -32,6 +33,7 @@ use jamesiarmes\PhpEws\Request\GetItemType;
 use jamesiarmes\PhpEws\Request\UpdateItemType;
 use jamesiarmes\PhpEws\Type\AggregateOnType;
 use jamesiarmes\PhpEws\Type\CalendarItemType;
+use jamesiarmes\PhpEws\Type\DeleteItemFieldType;
 use jamesiarmes\PhpEws\Type\DistinguishedFolderIdType;
 use jamesiarmes\PhpEws\Type\EmailAddressType;
 use jamesiarmes\PhpEws\Type\FieldOrderType;
@@ -45,6 +47,7 @@ use jamesiarmes\PhpEws\Type\ItemIdType;
 use jamesiarmes\PhpEws\Type\ItemResponseShapeType;
 use jamesiarmes\PhpEws\Type\MessageType;
 use jamesiarmes\PhpEws\Type\PathToUnindexedFieldType;
+use jamesiarmes\PhpEws\Type\RecurringMasterItemIdType;
 use jamesiarmes\PhpEws\Type\RestrictionType;
 use jamesiarmes\PhpEws\Type\SetItemFieldType;
 use jamesiarmes\PhpEws\Type\TargetFolderIdType;
@@ -64,6 +67,7 @@ use yii\base\NotSupportedException;
 use yii\db\ExpressionInterface;
 use yii\helpers\ArrayHelper;
 use yii\helpers\StringHelper;
+use yii\helpers\UnsetArrayValue;
 
 /**
  * Class QueryBuilder
@@ -140,6 +144,21 @@ class QueryBuilder extends \yii\db\QueryBuilder
                 'ItemIds' => Yii::createObject([
                     'class' => NonEmptyArrayOfBaseItemIdsType::class,
                     'ItemId' => $ids
+                ])
+            ];
+        } elseif ($query->where['masterId']) {
+            $this->_config = [
+                'class' => GetItemType::class,
+                'ItemShape' => Yii::createObject([
+                    'class' => ItemResponseShapeType::class,
+                    'BaseShape' => DefaultShapeNamesType::ALL_PROPERTIES
+                ]),
+                'ItemIds' => Yii::createObject([
+                    'class' => NonEmptyArrayOfBaseItemIdsType::class,
+                    'RecurringMasterItemId' => Yii::createObject([
+                        'class' => RecurringMasterItemIdType::class,
+                        'OccurrenceId' => $query->where['masterId']
+                    ])
                 ])
             ];
         } else {
@@ -384,6 +403,7 @@ class QueryBuilder extends \yii\db\QueryBuilder
 
         $config = [
             'class' => UpdateItemType::class,
+            'ConflictResolution' => ConflictResolutionType::ALWAYS_OVERWRITE,
             'ItemChanges' => Yii::createObject([
                 'class' => NonEmptyArrayOfItemChangesType::class,
                 'ItemChange' => [
@@ -391,8 +411,7 @@ class QueryBuilder extends \yii\db\QueryBuilder
                         'class' => ItemChangeType::class,
                         'ItemId' => Yii::createObject([
                             'class' => ItemIdType::class,
-                            'Id' => $condition['id'],
-                            'ChangeKey' => $condition['changeKey']
+                            'Id' => $condition['id']
                         ]),
                         'Updates' => Yii::createObject([
                             'class' => NonEmptyArrayOfItemChangeDescriptionsType::class,
@@ -620,6 +639,12 @@ class QueryBuilder extends \yii\db\QueryBuilder
                         return UnindexedFieldURIType::CALENDAR_IS_ONLINE_MEETING;
                     case 'status':
                         return UnindexedFieldURIType::CALENDAR_LEGACY_FREE_BUSY_STATUS;
+                    case 'location':
+                        return UnindexedFieldURIType::CALENDAR_LOCATION;
+                    case 'requiredAttendees':
+                        return UnindexedFieldURIType::CALENDAR_REQUIRED_ATTENDEES;
+                    case 'optionalAttendees':
+                        return UnindexedFieldURIType::CALENDAR_OPTIONAL_ATTENDEES;
                     case 'updatedAt':
                         return UnindexedFieldURIType::ITEM_LAST_MODIFIED_TIME;
                     case 'createdAt':
@@ -760,25 +785,40 @@ class QueryBuilder extends \yii\db\QueryBuilder
                     [$tmp[0] => $value]
                 )) : $value;
             } else {
-                $val[$mapping[$name]['foreignField']] = $value;
+                $val[$mapping[$name]['foreignField']] = (empty($value)) ? new UnsetArrayValue() : $value;
             }
 
             $changes[$uri] = $this->merge($changes[$uri] ?? [], $val);
         }
 
-        return array_map(function (string $uri, array $item) use ($property): SetItemFieldType {
+        $return = array_map(function (string $uri, array $item) use ($property): SetItemFieldType|DeleteItemFieldType {
             /** @var SetItemFieldType $obj */
+            $class = SetItemFieldType::class;
+            foreach ($item as $key => $value) {
+                if ($key === 'class') {
+                    continue;
+                }
+                if ($value instanceof UnsetArrayValue) {
+                    $class = DeleteItemFieldType::class;
+                    unset($item[$key]);
+                }
+            }
             $obj = Yii::createObject([
-                'class' => SetItemFieldType::class,
+                'class' => $class,
                 'FieldURI' => Yii::createObject([
                     'class' => PathToUnindexedFieldType::class,
                     'FieldURI' => $uri
-                ]),
-                $property => Yii::createObject($item)
+                ])
             ]);
+
+            if ($class === SetItemFieldType::class) {
+                $obj->$property = Yii::createObject($item);
+            }
 
             return $obj;
         }, array_keys($changes), array_values($changes));
+
+        return $return;
     }
 
     /**
