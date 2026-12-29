@@ -6,6 +6,7 @@
 
 namespace simialbi\yii2\ews\models;
 
+use jamesiarmes\PhpEws\Enumeration\MessageDispositionType;
 use jamesiarmes\PhpEws\Enumeration\BodyTypeType;
 use jamesiarmes\PhpEws\Enumeration\ImportanceChoicesType;
 use jamesiarmes\PhpEws\Enumeration\SensitivityChoicesType;
@@ -100,5 +101,44 @@ class Message extends ActiveRecord
                 ]
             ]
         ];
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public static function uriPrefixes(): array
+    {
+        return ['message', 'item'];
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public static function createRequestConfig(array $items, array $params): array
+    {
+        return array_merge(parent::createRequestConfig($items, $params), [
+            'MessageDisposition' => $params['send'] ?? MessageDispositionType::SEND_AND_SAVE_COPY
+        ]);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public static function updateRequestConfig(): array
+    {
+        return ['MessageDisposition' => MessageDispositionType::SAVE_ONLY];
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function beforeSave($insert): bool
+    {
+        // EWS needs the body type whenever the body is written
+        if ($this->isAttributeChanged('body', false)) {
+            $this->markAttributeDirty('format');
+        }
+
+        return parent::beforeSave($insert);
     }
 }

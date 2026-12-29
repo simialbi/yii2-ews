@@ -6,6 +6,8 @@
 
 namespace simialbi\yii2\ews\models;
 
+use jamesiarmes\PhpEws\Enumeration\UnindexedFieldURIType;
+use jamesiarmes\PhpEws\Enumeration\DistinguishedFolderIdNameType;
 use jamesiarmes\PhpEws\Type\ContactItemType;
 use jamesiarmes\PhpEws\Type\SingleRecipientType;
 use simialbi\yii2\ews\ActiveRecord;
@@ -59,5 +61,39 @@ class Contact extends ActiveRecord
             [['name', 'changeKey', 'id'], 'string'],
             ['email', 'email', 'enableIDN' => function_exists('idn_to_ascii')]
         ];
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public static function ewsElementName(): string
+    {
+        return 'Contact';
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public static function uriPrefixes(): array
+    {
+        return ['contacts', 'item'];
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public static function fieldUri(string $attribute): ?string
+    {
+        return $attribute === 'name'
+            ? UnindexedFieldURIType::CONTACTS_DISPLAY_NAME
+            : parent::fieldUri($attribute);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public static function distinguishedFolderId(): string
+    {
+        return DistinguishedFolderIdNameType::CONTACTS;
     }
 }

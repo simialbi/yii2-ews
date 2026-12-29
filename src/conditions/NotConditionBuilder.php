@@ -9,7 +9,6 @@ namespace simialbi\yii2\ews\conditions;
 use jamesiarmes\PhpEws\Type\NotType;
 use Yii;
 use yii\db\ExpressionInterface;
-use yii\helpers\StringHelper;
 
 class NotConditionBuilder extends \yii\db\conditions\NotConditionBuilder
 {
@@ -31,15 +30,14 @@ class NotConditionBuilder extends \yii\db\conditions\NotConditionBuilder
             return [];
         }
 
-        $config = ['class' => NotType::class];
-
         $built = $this->queryBuilder->buildCondition($operand, $params);
-        if (!isset($built['class'])) {
+        if (!is_object($built)) {
             return [];
         }
-        // Strip "Type"
-        $config[substr(StringHelper::basename(get_class($built)), 0, -4)] = $built;
 
-        return Yii::createObject($config);
+        return Yii::createObject([
+            'class' => NotType::class,
+            $this->queryBuilder->getElementName($built) => $built
+        ]);
     }
 }

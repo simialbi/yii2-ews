@@ -6,7 +6,6 @@
 
 namespace simialbi\yii2\ews\conditions;
 
-
 use jamesiarmes\PhpEws\Type\ConstantValueType;
 use jamesiarmes\PhpEws\Type\FieldURIOrConstantType;
 use jamesiarmes\PhpEws\Type\IsEqualToType;
@@ -14,12 +13,23 @@ use jamesiarmes\PhpEws\Type\IsGreaterThanOrEqualToType;
 use jamesiarmes\PhpEws\Type\IsGreaterThanType;
 use jamesiarmes\PhpEws\Type\IsLessThanOrEqualToType;
 use jamesiarmes\PhpEws\Type\IsLessThanType;
-use jamesiarmes\PhpEws\Type\PathToUnindexedFieldType;
+use jamesiarmes\PhpEws\Type\IsNotEqualToType;
 use Yii;
+use yii\base\NotSupportedException;
 use yii\db\ExpressionInterface;
 
 class SimpleConditionBuilder extends \yii\db\conditions\SimpleConditionBuilder
 {
+    private const OPERATORS = [
+        '=' => IsEqualToType::class,
+        '!=' => IsNotEqualToType::class,
+        '<>' => IsNotEqualToType::class,
+        '>' => IsGreaterThanType::class,
+        '>=' => IsGreaterThanOrEqualToType::class,
+        '<' => IsLessThanType::class,
+        '<=' => IsLessThanOrEqualToType::class
+    ];
+
     /**
      * @var \simialbi\yii2\ews\QueryBuilder
      */
@@ -27,43 +37,29 @@ class SimpleConditionBuilder extends \yii\db\conditions\SimpleConditionBuilder
 
     /**
      * {@inheritDoc}
-     * @return object|array
-     * @throws \yii\base\InvalidConfigException
+     * @return object
+     * @throws \yii\base\InvalidConfigException|NotSupportedException
      */
-    public function build(ExpressionInterface $expression, array &$params = []): object|array
+    public function build(ExpressionInterface $expression, array &$params = []): object
     {
         /** @var \yii\db\conditions\SimpleCondition $expression */
-        switch ($expression->getOperator()) {
-            case '>':
-                $class = IsGreaterThanType::class;
-                break;
-            case '<':
-                $class = IsLessThanType::class;
-                break;
-            case '>=':
-                $class = IsGreaterThanOrEqualToType::class;
-                break;
-            case '<=':
-                $class = IsLessThanOrEqualToType::class;
-                break;
-            case '=':
-                $class = IsEqualToType::class;
-                break;
-            default:
-                return [];
+        $operator = $expression->getOperator();
+        if (!isset(self::OPERATORS[$operator])) {
+            throw new NotSupportedException("The operator \"$operator\" is not supported by EWS.");
+        }
+        $value = $expression->getValue();
+        if (!is_scalar($value)) {
+            throw new NotSupportedException('Only scalar values can be compared.');
         }
 
         return Yii::createObject([
-            'class' => $class,
-            'FieldURI' => Yii::createObject([
-                'class' => PathToUnindexedFieldType::class,
-                'FieldURI' => $this->queryBuilder->getUriFromProperty($expression->getColumn())
-            ]),
+            'class' => self::OPERATORS[$operator],
+            'FieldURI' => $this->queryBuilder->buildFieldUri($expression->getColumn()),
             'FieldURIOrConstant' => Yii::createObject([
                 'class' => FieldURIOrConstantType::class,
                 'Constant' => Yii::createObject([
                     'class' => ConstantValueType::class,
-                    'Value' => $expression->getValue()
+                    'Value' => is_bool($value) ? ($value ? 'true' : 'false') : $value
                 ])
             ])
         ]);

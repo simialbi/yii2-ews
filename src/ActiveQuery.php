@@ -161,6 +161,7 @@ class ActiveQuery extends Query implements ActiveQueryInterface
     protected function mapAttributes(\jamesiarmes\PhpEws\ArrayType\ArrayOfRealItemsType|array $rows): array
     {
         $mapping = call_user_func([$this->modelClass, 'attributeMapping']);
+        $extended = call_user_func([$this->modelClass, 'extendedProperties']);
         $rows = ArrayHelper::toArray($rows);
         $mapped = [];
 
@@ -202,10 +203,10 @@ class ActiveQuery extends Query implements ActiveQueryInterface
                             break;
                         default:
                             if (isset($attribute['foreignModel'])) {
-                                $modelClass = ($isArray = str_ends_with($attribute['dataType'][0], '[]'))
+                                $modelClass = ($isArray = StringHelper::endsWith($attribute['dataType'][0], '[]'))
                                     ? substr($attribute['dataType'][0], 0, -2)
                                     : $attribute['dataType'][0];
-                                if (!class_exists("simialbi\\yii2\\ews\models\\$modelClass")) {
+                                if (!class_exists("simialbi\\yii2\\ews\\models\\$modelClass")) {
                                     continue 2;
                                 }
                                 /** @var ActiveRecord $class */
@@ -221,6 +222,13 @@ class ActiveQuery extends Query implements ActiveQueryInterface
                 }
 
                 $item[$attributeName] = $value;
+            }
+            foreach ($extended as $attributeName => $propertyName) {
+                foreach ($row['ExtendedProperty'] ?? [] as $property) {
+                    if (($property['ExtendedFieldURI']['PropertyName'] ?? null) === $propertyName) {
+                        $item[$attributeName] = $property['Value'];
+                    }
+                }
             }
             $mapped[] = $item;
         }

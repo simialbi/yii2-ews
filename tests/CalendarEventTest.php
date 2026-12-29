@@ -89,6 +89,12 @@ class CalendarEventTest extends TestCase
                 'foreignModel' => null,
                 'foreignField' => 'Location'
             ],
+            'teamsMeetingUrl' => [
+                'readOnly' => false,
+                'dataType' => ['string'],
+                'foreignModel' => null,
+                'foreignField' => null
+            ],
             'type' => [
                 'readOnly' => false,
                 'dataType' => ['string'],
@@ -373,7 +379,10 @@ class CalendarEventTest extends TestCase
         $updates = $request->ItemChanges->ItemChange[0]->Updates;
         $this->assertInstanceOf('jamesiarmes\PhpEws\ArrayType\NonEmptyArrayOfItemChangeDescriptionsType', $updates);
         $this->assertIsArray($updates->SetItemField);
-        $this->assertCount(6, $updates->SetItemField);
+        $this->assertCount(5, $updates->SetItemField);
+        // The empty location is removed
+        $this->assertCount(1, $updates->DeleteItemField);
+        $this->assertEquals(UnindexedFieldURIType::CALENDAR_LOCATION, $updates->DeleteItemField[0]->FieldURI->FieldURI);
         foreach ($updates->SetItemField as $update) {
             $this->assertInstanceOf('jamesiarmes\PhpEws\Type\SetItemFieldType', $update);
             $this->assertInstanceOf('jamesiarmes\PhpEws\Type\PathToUnindexedFieldType', $update->FieldURI);
@@ -390,6 +399,47 @@ class CalendarEventTest extends TestCase
         $this->assertEquals(UnindexedFieldURIType::CALENDAR_LEGACY_FREE_BUSY_STATUS, $updates->SetItemField[4]->FieldURI->FieldURI);
         $this->assertEquals(LegacyFreeBusyType::BUSY, $updates->SetItemField[4]->CalendarItem->LegacyFreeBusyStatus);
         $this->assertObjectHasProperty('SendMeetingInvitationsOrCancellations', $request);
+    }
+
+    public function testTeamsMeeting()
+    {
+        $url = 'https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40thread.v2/0?context=a&b=c';
+        $event = new CalendarEvent(['subject' => 'Test', 'body' => '<p>Hi</p>', 'teamsMeetingUrl' => $url]);
+        $this->assertTrue($event->validate());
+        $event->beforeSave(true);
+
+        $this->assertEquals(CalendarEvent::TEAMS_LOCATION, $event->location);
+        $this->assertStringStartsWith('<p>Hi</p><p><a href="' . htmlspecialchars($url) . '">', $event->body);
+
+        $params = [];
+        $builder = CalendarEvent::getDb()->getQueryBuilder();
+        $request = $builder->insert(CalendarEvent::class, $event->getDirtyAttributes(), $params);
+        $property = $request->Items->CalendarItem[0]->ExtendedProperty[0];
+        $this->assertEquals('SkypeTeamsMeetingUrl', $property->ExtendedFieldURI->PropertyName);
+        $this->assertEquals($url, $property->Value);
+
+        $find = CalendarEvent::find()->createCommand()->getRequest();
+        $this->assertEquals(
+            'SkypeTeamsMeetingUrl',
+            $find->ItemShape->AdditionalProperties->ExtendedFieldURI[0]->PropertyName
+        );
+
+        /** @noinspection HtmlRequiredLangAttribute */
+        $event = CalendarEvent::find()->populate([[
+            'ExtendedProperty' => [['ExtendedFieldURI' => ['PropertyName' => 'SkypeTeamsMeetingUrl'], 'Value' => $url]],
+            'Body' => ['_' => '<html><body><p>Hi</p></body></html>', 'BodyType' => 'HTML']
+        ]]);
+        $event = reset($event);
+        $this->assertEquals($url, $event->teamsMeetingUrl);
+
+        $event->teamsMeetingUrl = 'https://teams.microsoft.com/new';
+        $event->beforeSave(false);
+        $this->assertStringContainsString('href="https://teams.microsoft.com/new">Join the meeting</a></p></body>', $event->body);
+
+        $event->teamsMeetingUrl = null;
+        $request = $builder->update(CalendarEvent::class, ['teamsMeetingUrl' => null], ['id' => 'i', 'changeKey' => 'c'], $params);
+        $delete = $request->ItemChanges->ItemChange[0]->Updates->DeleteItemField[0];
+        $this->assertEquals('SkypeTeamsMeetingUrl', $delete->ExtendedFieldURI->PropertyName);
     }
 
     public function testQueryBuilderDelete()

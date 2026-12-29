@@ -50,6 +50,33 @@ To use this extension, configure ews component in your application config:
 ## Usage
 > TODO
 
+## Teams meetings
+Set `teamsMeetingUrl` on a `CalendarEvent` with an existing meeting url; join link, location and the property
+Outlook needs for its "Join" button are added when saving. The meeting itself is not created by this extension.
+
+```php
+$event = new CalendarEvent([
+    'subject' => 'Weekly',
+    'start' => '2027-01-11 10:00 +01:00',
+    'end' => '2027-01-11 11:00 +01:00',
+    'teamsMeetingUrl' => $joinUrl,
+    'requiredAttendees' => [new Attendee(['name' => 'Jane', 'email' => 'jane@example.com'])]
+]);
+$event->save(true, null, ['mailbox' => 'organizer@example.com']);
+```
+
+## Adding an EWS type
+Extend `simialbi\yii2\ews\ActiveRecord`, implement `modelName()` and describe the attributes in the class doc
+comment (`@property type $attribute => EwsField`). Field URIs used in queries are derived from the EWS field and
+`uriPrefixes()`. Override the other static methods of `ActiveRecord` if the type needs special requests.
+
+## Upgrading to 2.0
+* Paging uses `IndexedPageView`, `offset()` is now the number of records to skip.
+* Queries return all item and folder types the server sends, not only the first one.
+* Unknown attributes, unsupported operators, `count()` and `exists()` throw an exception instead of being ignored.
+* Updating folders throws a `NotSupportedException`.
+* `QueryBuilder::merge()`, `Command::getResult()` and the `$method` argument of `Command::queryInternal()` are removed.
+
 ## License
 
 **yii2-ews** is released under MIT license. See bundled [LICENSE](LICENSE) for details.

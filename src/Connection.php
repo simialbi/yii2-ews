@@ -19,7 +19,7 @@ use yii\caching\Dependency;
  *
  * @property-read Client $client
  */
-class Connection extends Component
+class Connection extends \yii\db\Connection
 {
     /**
      * @var string The url to the exchange server you wish to connect to, without the protocol. Example:
@@ -35,25 +35,25 @@ class Connection extends Component
      * @var string The user to connect to the server with. This is usually the local portion of the users email address.
      * Example: "user" if the email address is "user@example.com"
      */
-    public string $username;
+    public $username;
     /**
      * @var string The user's plain-text password.
      */
-    public string $password;
+    public $password;
     /**
      * @var bool whether to enable logging of database queries. Defaults to true.
      * You may want to disable this option in a production environment to gain performance
      * if you do not need the information being logged.
      * @see enableProfiling
      */
-    public bool $enableLogging = true;
+    public $enableLogging = true;
     /**
      * @var bool whether to enable profiling of opening database connection and database queries. Defaults to true.
      * You may want to disable this option in a production environment to gain performance
      * if you do not need the information being logged.
      * @see enableLogging
      */
-    public bool $enableProfiling = true;
+    public $enableProfiling = true;
     /**
      * @var bool whether to enable query caching.
      * Note that in order to enable query caching, a valid cache component as specified
@@ -63,7 +63,7 @@ class Connection extends Component
      * @see cache()
      * @see noCache()
      */
-    public bool $enableQueryCache = false;
+    public $enableQueryCache = false;
     /**
      * @var int the default number of seconds that query results can remain valid in cache.
      * Defaults to 3600, meaning 3600 seconds, or one hour. Use 0 to indicate that the cached data will never expire.
@@ -71,13 +71,13 @@ class Connection extends Component
      * @see enableQueryCache
      * @see cache()
      */
-    public int $queryCacheDuration = 3600;
+    public $queryCacheDuration = 3600;
     /**
      * @var CacheInterface|string the cache object or the ID of the cache application component
      * that is used for query caching.
      * @see enableQueryCache
      */
-    public string|CacheInterface $queryCache = 'cache';
+    public $queryCache = 'cache';
 
     /**
      * @var array Sets additional cURL options that will be set in the SOAP client.
@@ -101,6 +101,11 @@ class Connection extends Component
     private array $_queryCacheInfo = [];
 
     /**
+     * @var QueryBuilder
+     */
+    private QueryBuilder $_queryBuilder;
+
+    /**
      * Get the [[Client]] instance.
      * @return Client
      * @throws InvalidConfigException
@@ -121,17 +126,18 @@ class Connection extends Component
     /**
      * Creates a command for execution.
      *
-     * @param BaseRequestType|null $request
+     * @param BaseRequestType|null $sql
      * @param array $params
+     *
      * @return Command the DB command
      * @throws \yii\base\InvalidConfigException
      */
-    public function createCommand(?BaseRequestType $request = null, array $params = []): Command
+    public function createCommand($sql = null, $params = []): Command
     {
         $config = [
             'class' => Command::class,
             'db' => $this,
-            'request' => $request,
+            'request' => $sql,
             'params' => $params
         ];
 
@@ -148,7 +154,7 @@ class Connection extends Component
      */
     public function getQueryBuilder(): QueryBuilder
     {
-        return new QueryBuilder($this);
+        return $this->_queryBuilder ??= new QueryBuilder($this);
     }
 
 
@@ -182,16 +188,13 @@ class Connection extends Component
      * @see queryCache
      * @see noCache()
      */
-    public function cache(callable $callable, ?int $duration = null, ?\yii\caching\Dependency $dependency = null): mixed
+    public function cache(callable $callable, $duration = null, $dependency = null): mixed
     {
         $this->_queryCacheInfo[] = [$duration === null ? $this->queryCacheDuration : $duration, $dependency];
         try {
-            $result = call_user_func($callable, $this);
+            return call_user_func($callable, $this);
+        } finally {
             array_pop($this->_queryCacheInfo);
-            return $result;
-        } catch (\Exception | \Throwable $e) {
-            array_pop($this->_queryCacheInfo);
-            throw $e;
         }
     }
 
@@ -224,12 +227,9 @@ class Connection extends Component
     {
         $this->_queryCacheInfo[] = false;
         try {
-            $result = call_user_func($callable, $this);
+            return call_user_func($callable, $this);
+        } finally {
             array_pop($this->_queryCacheInfo);
-            return $result;
-        } catch (\Exception | \Throwable $e) {
-            array_pop($this->_queryCacheInfo);
-            throw $e;
         }
     }
 
@@ -242,7 +242,7 @@ class Connection extends Component
      * @throws InvalidConfigException
      * @internal
      */
-    public function getQueryCacheInfo(?int $duration = null, ?\yii\caching\Dependency $dependency = null): ?array
+    public function getQueryCacheInfo($duration = null, $dependency = null): ?array
     {
         if (!$this->enableQueryCache) {
             return null;

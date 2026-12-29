@@ -8,9 +8,10 @@ namespace simialbi\yii2\ews;
 
 use jamesiarmes\PhpEws\Enumeration\ResponseCodeType;
 use jamesiarmes\PhpEws\Request\BaseRequestType;
+use jamesiarmes\PhpEws\Type\FolderIdType;
+use jamesiarmes\PhpEws\Type\ItemIdType;
 use Yii;
 use yii\base\Component;
-use yii\helpers\ArrayHelper;
 use yii\helpers\StringHelper;
 
 /**
@@ -162,25 +163,21 @@ class Command extends Component
     /**
      * Executes the statement and returns ALL rows at once.
      * @param int|null $fetchMode for compatibility with [[\yii\db\Command]]
-     * @return array|\jamesiarmes\PhpEws\ArrayType\ArrayOfRealItemsType all rows of the query result. Each array element
-     * is an array representing a row of data. An empty array is returned if the query results in nothing.
+     * @return array all records of the query result. An empty array is returned if the query results in nothing.
      * @throws Exception|\yii\base\InvalidConfigException
      */
-    public function queryAll(?int $fetchMode = null): \jamesiarmes\PhpEws\ArrayType\ArrayOfRealItemsType|array
+    public function queryAll(?int $fetchMode = null): array
     {
         return $this->queryInternal();
     }
 
     /**
-     * Executes the SQL statement and returns the first row of the result.
-     * This method is best used when only the first row of result is needed for a query.
-     * @param int|null $fetchMode the result fetch mode. Please refer to [PHP manual](https://secure.php.net/manual/en/pdostatement.setfetchmode.php)
-     * for valid fetch modes. If this parameter is null, the value set in [[fetchMode]] will be used.
-     * @return array|false the first row (in terms of an array) of the query result. False is returned if the query
-     * results in nothing.
+     * Executes the request. Like [[queryAll()]] it returns a list, [[Query::one()]] takes the first entry.
+     * @param int|null $fetchMode for compatibility with [[\yii\db\Command]]
+     * @return array
      * @throws Exception|\yii\base\InvalidConfigException execution failed
      */
-    public function queryOne(?int $fetchMode = null): bool|array
+    public function queryOne(?int $fetchMode = null): array
     {
         return $this->queryInternal();
     }
@@ -189,139 +186,68 @@ class Command extends Component
      * Executes the request
      * This method should only be used for executing non-query operations, such as `INSERT`, `DELETE`, `UPDATE` etc.
      * No result set will be returned.
-     * @return \jamesiarmes\PhpEws\Type\ItemIdType|bool true if the request was successful, otherwise false
+     * @return ItemIdType|FolderIdType|bool the id of the written record if the server returns one, otherwise
+     * whether the request was successful
      * @throws Exception execution failed
      */
-    public function execute(): \jamesiarmes\PhpEws\Type\ItemIdType|bool
+    public function execute(): ItemIdType|FolderIdType|bool
     {
-        /** @var \jamesiarmes\PhpEws\Request\CreateItemType $request */
-        $request = $this->getRequest();
-        if (!$request || !is_object($request)) {
+        if (empty($this->_request)) {
             return false;
         }
-        $method = substr(StringHelper::basename(get_class($request)), 0, -4);
-        $key = $method . ': ' . serialize($request);
-        $return = false;
 
-        try {
-            if ($this->db->enableProfiling) {
-                Yii::beginProfile($key, __METHOD__);
-            }
-            if ($this->db->enableLogging) {
-                Yii::info($key, __METHOD__);
-            }
-
-            /** @var \jamesiarmes\PhpEws\Response\BaseResponseMessageType $response */
-            $response = call_user_func([$this->db->getClient(), $method], $request);
-
-            /** @var \jamesiarmes\PhpEws\Response\ItemInfoResponseMessageType $message */
-            $message = ArrayHelper::getValue($response, "ResponseMessages.{$method}ResponseMessage");
-            if (is_array($message)) {
-                $message = array_shift($message);
-            }
-
-            if ($message->ResponseCode !== ResponseCodeType::NO_ERROR) {
-                throw new Exception($message->MessageText, [
-                    'responseCode' => $message->ResponseCode,
-                    'responseClass' => $message->ResponseClass
-                ]);
-            }
-
-            switch ($method) {
-                case 'CreateItem':
-                case 'UpdateItem':
-                    foreach (['Message', 'CalendarItem', 'Task', 'Item'] as $itemType) {
-                        if (isset($message->Items->{$itemType}[0])) {
-                            $return = $message->Items->{$itemType}[0]->ItemId;
-                            break;
-                        }
-                    }
-                    if (!$return) {
-                        foreach ($message->Items as $item) {
-                            /** @var \jamesiarmes\PhpEws\Type\ItemType[] $item */
-                            $return = $item[0]->ItemId;
-                            break;
-                        }
-                    }
-                    break;
-                case 'DeleteItem':
-                    return true;
-            }
-        } catch (Exception $e) {
-            throw $e;
-        } catch (\Exception $e) {
-            throw new Exception($e->getMessage());
-        } finally {
-            if ($this->db->enableProfiling) {
-                Yii::endProfile($key, __METHOD__);
+        $messages = $this->send();
+        foreach ($messages as $message) {
+            $this->ensureSuccess($message);
+        }
+        foreach ($this->extractElements($messages) as $element) {
+            $id = $element->ItemId ?? $element->FolderId ?? null;
+            if ($id !== null) {
+                return $id;
             }
         }
 
-        return !$return ? true : $return;
+        return true;
     }
 
     /**
-     * Performs the actual statement
+     * Performs a query, using the query cache if enabled
      *
-     * @param string|null $method method of the [[\jamesiarmes\PhpEws\Client]] to be called
-     *
-     * @return mixed
+     * @return array
      * @throws Exception|\yii\base\InvalidConfigException
      */
-    protected function queryInternal(?string $method = null): mixed
+    protected function queryInternal(): array
     {
-        $request = $this->getRequest();
-        if (null === $method) {
-            $method = substr(StringHelper::basename(get_class($request)), 0, -4);
-        }
-        $key = $method . ': ' . serialize($request);
-        if ($method !== '') {
-            $info = $this->db->getQueryCacheInfo($this->queryCacheDuration, $this->queryCacheDependency);
-            if (is_array($info)) {
-                /* @var $cache \yii\caching\CacheInterface */
-                $cache = $info[0];
-                $result = $cache->get($key);
-                if (is_array($result) && isset($result[0])) {
-                    Yii::debug('Query result served from cache', __METHOD__);
-                    return $result[0];
-                }
+        $info = $this->db->getQueryCacheInfo($this->queryCacheDuration, $this->queryCacheDependency);
+        if (is_array($info)) {
+            /* @var $cache \yii\caching\CacheInterface */
+            $cache = $info[0];
+            // The same request has different results for different accounts
+            $key = [
+                __CLASS__,
+                $this->db->server ?? null,
+                $this->db->location ?? null,
+                $this->db->username ?? null,
+                serialize($this->getRequest())
+            ];
+            $result = $cache->get($key);
+            if (is_array($result) && isset($result[0])) {
+                Yii::debug('Query result served from cache', __METHOD__);
+                return $result[0];
             }
         }
 
-        try {
-            if ($this->db->enableProfiling) {
-                Yii::beginProfile($key, __METHOD__);
-            }
-            if ($this->db->enableLogging) {
-                Yii::info($key, __METHOD__);
-            }
-
-            /** @var \jamesiarmes\PhpEws\Response\ResponseMessageType $response */
-            $response = call_user_func([$this->db->getClient(), $method], $request);
-
-            /** @var \jamesiarmes\PhpEws\Response\FindItemResponseMessageType $message */
-            $message = ArrayHelper::getValue($response, "ResponseMessages.{$method}ResponseMessage");
-
-            if (is_array($message)) {
-                $result = [];
-                while ($m = array_shift($message)) {
-                    $tmp = $this->getResult($m, $method);
-                    $result = array_merge($result, $tmp);
-                }
-            } else {
-                $result = $this->getResult($message, $method);
-            }
-        } catch (Exception $e) {
-            throw $e;
-        } catch (\Exception $e) {
-            throw new Exception($e->getMessage());
-        } finally {
-            if ($this->db->enableProfiling) {
-                Yii::endProfile($key, __METHOD__);
+        $messages = [];
+        foreach ($this->send() as $message) {
+            // Records which don't exist (anymore) are not an error, they're just not part of the result
+            if ($message->ResponseCode !== 'ErrorItemNotFound') {
+                $this->ensureSuccess($message);
+                $messages[] = $message;
             }
         }
+        $result = $this->extractElements($messages);
 
-        if (isset($cache, $key, $info)) {
+        if (isset($cache, $key)) {
             $cache->set($key, [$result], $info[1], $info[2]);
             Yii::debug('Saved query result in cache', __METHOD__);
         }
@@ -330,51 +256,92 @@ class Command extends Component
     }
 
     /**
-     * @param mixed $message
-     * @param string|null $method
-     * @return array|mixed
+     * Sends the request to the server
+     *
+     * @return object[] the response messages
      * @throws Exception
-     * @throws \ReflectionException
-     * @throws \Exception
      */
-    protected function getResult(mixed $message, ?string $method): mixed
+    protected function send(): array
+    {
+        $request = $this->getRequest();
+        // The name of the operation is the name of the request class without "Type"
+        $method = substr(StringHelper::basename(get_class($request)), 0, -4);
+        $key = $method . ': ' . serialize($request);
+
+        try {
+            if ($this->db->enableProfiling) {
+                Yii::beginProfile($key, __METHOD__);
+            }
+            if ($this->db->enableLogging) {
+                Yii::info($key, __METHOD__);
+            }
+
+            $response = call_user_func([$this->db->getClient(), $method], $request);
+        } catch (\Exception $e) {
+            throw new Exception($e->getMessage(), [], 0, $e);
+        } finally {
+            if ($this->db->enableProfiling) {
+                Yii::endProfile($key, __METHOD__);
+            }
+        }
+
+        // Every operation has its own property (e.g. "FindItemResponseMessage"), but only one is filled
+        $messages = [];
+        foreach (get_object_vars($response->ResponseMessages) as $value) {
+            foreach (is_array($value) ? $value : [$value] as $message) {
+                if ($message !== null) {
+                    $messages[] = $message;
+                }
+            }
+        }
+
+        return $messages;
+    }
+
+    /**
+     * @param object $message response message
+     *
+     * @return void
+     * @throws Exception if the message reports an error
+     */
+    protected function ensureSuccess(object $message): void
     {
         if ($message->ResponseCode !== ResponseCodeType::NO_ERROR) {
-            if ($message->ResponseCode === 'ErrorItemNotFound') {
-                return [];
-            }
             throw new Exception($message->MessageText, [
                 'responseCode' => $message->ResponseCode,
                 'responseClass' => $message->ResponseClass
             ]);
         }
+    }
 
-        $result = match ($method) {
-            'FindItem' => ArrayHelper::getValue($message, 'RootFolder.Items'),
-            'FindFolder' => ArrayHelper::getValue($message, 'RootFolder.Folders'),
-            'GetItem' => ArrayHelper::getValue($message, 'Items'),
-            default => [],
-        };
-
-        // TODO: Find better solution
-        if (!is_array($result)) {
-            $r = new \ReflectionClass($result);
-            foreach ($r->getProperties() as $property) {
-                if ($property->isPublic() && is_array($result->{$property->name}) && !empty($result->{$property->name})) {
-                    $result = $result->{$property->name};
-                    break;
+    /**
+     * Collect the items or folders of response messages. EWS groups them in a container with one list per type.
+     *
+     * @param object[] $messages
+     *
+     * @return object[]
+     */
+    protected function extractElements(array $messages): array
+    {
+        $elements = [];
+        foreach ($messages as $message) {
+            $container = $message->RootFolder->Items
+                ?? $message->RootFolder->Folders
+                ?? $message->Items
+                ?? $message->Folders
+                ?? null;
+            if ($container === null) {
+                continue;
+            }
+            foreach (get_object_vars($container) as $list) {
+                if (is_array($list)) {
+                    foreach ($list as $element) {
+                        $elements[] = $element;
+                    }
                 }
             }
         }
 
-        if ($result instanceof \jamesiarmes\PhpEws\ArrayType\ArrayOfRealItemsType) {
-            $result = [];
-        }
-        // No Folders returned
-        if ($result instanceof \jamesiarmes\PhpEws\ArrayType\ArrayOfFoldersType) {
-            $result = [];
-        }
-
-        return $result;
+        return $elements;
     }
 }

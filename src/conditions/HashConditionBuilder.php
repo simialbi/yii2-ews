@@ -6,11 +6,8 @@
 
 namespace simialbi\yii2\ews\conditions;
 
-use jamesiarmes\PhpEws\Type\ConstantValueType;
-use jamesiarmes\PhpEws\Type\FieldURIOrConstantType;
-use jamesiarmes\PhpEws\Type\IsEqualToType;
-use jamesiarmes\PhpEws\Type\PathToUnindexedFieldType;
-use Yii;
+use yii\base\NotSupportedException;
+use yii\db\conditions\SimpleCondition;
 use yii\db\ExpressionInterface;
 
 /**
@@ -26,31 +23,30 @@ class HashConditionBuilder extends \yii\db\conditions\HashConditionBuilder
     /**
      * {@inheritDoc}
      * @return array|object
-     * @throws \yii\base\InvalidConfigException
+     * @throws \yii\base\InvalidConfigException|NotSupportedException
      */
     public function build(ExpressionInterface $expression, array &$params = []): array|object
     {
         /** @var \yii\db\conditions\HashCondition $expression */
-        $hash = $expression->getHash();
-
         $elements = [];
-        foreach ($hash as $column => $value) {
-            $elements[] = Yii::createObject([
-                'class' => IsEqualToType::class,
-                'FieldURI' => Yii::createObject([
-                    'class' => PathToUnindexedFieldType::class,
-                    'FieldURI' => $this->queryBuilder->getUriFromProperty($column)
-                ]),
-                'FieldURIOrConstant' => Yii::createObject([
-                    'class' => FieldURIOrConstantType::class,
-                    'Constant' => Yii::createObject([
-                        'class' => ConstantValueType::class,
-                        'Value' => $value
-                    ])
-                ])
-            ]);
+        foreach ($expression->getHash() as $column => $value) {
+            if (is_array($value)) {
+                if (empty($value)) {
+                    throw new NotSupportedException('Empty value lists are not supported by EWS.');
+                }
+                // EWS has no "IN", so combine with "OR"
+                $alternatives = ['or'];
+                foreach ($value as $item) {
+                    $alternatives[] = new SimpleCondition($column, '=', $item);
+                }
+                $elements[] = $this->queryBuilder->buildCondition($alternatives, $params);
+            } else {
+                $elements[] = $this->queryBuilder->buildCondition(new SimpleCondition($column, '=', $value), $params);
+            }
         }
 
-        return count($elements) === 1 ? $elements[0] : $this->queryBuilder->buildCondition(['AND', $elements], $params);
+        return count($elements) === 1
+            ? $elements[0]
+            : $this->queryBuilder->buildCondition(array_merge(['and'], $elements), $params);
     }
 }

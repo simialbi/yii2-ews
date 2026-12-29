@@ -2,6 +2,8 @@
 
 namespace simialbi\yii2\ews\models;
 
+use jamesiarmes\PhpEws\Enumeration\DistinguishedFolderIdNameType;
+use jamesiarmes\PhpEws\Enumeration\AffectedTaskOccurrencesType;
 use jamesiarmes\PhpEws\Enumeration\BodyTypeType;
 use jamesiarmes\PhpEws\Enumeration\SensitivityChoicesType;
 use jamesiarmes\PhpEws\Enumeration\TaskDelegateStateType;
@@ -190,5 +192,39 @@ class Task extends ActiveRecord
                 ]
             ]
         ];
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public static function uriPrefixes(): array
+    {
+        return ['task', 'item'];
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public static function distinguishedFolderId(): string
+    {
+        return DistinguishedFolderIdNameType::TASKS;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public static function supportsUpdate(): bool
+    {
+        return false;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public static function deleteRequestConfig(string $id, string $changeKey): array
+    {
+        return array_merge(parent::deleteRequestConfig($id, $changeKey), [
+            'AffectedTaskOccurrences' => AffectedTaskOccurrencesType::ALL
+        ]);
     }
 }

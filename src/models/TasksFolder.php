@@ -6,6 +6,7 @@
 
 namespace simialbi\yii2\ews\models;
 
+use jamesiarmes\PhpEws\Enumeration\DistinguishedFolderIdNameType;
 use jamesiarmes\PhpEws\Type\TasksFolderType;
 
 /**
@@ -29,5 +30,21 @@ class TasksFolder extends Folder
     public static function modelName(): string
     {
         return TasksFolderType::class;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public static function distinguishedFolderId(): string
+    {
+        return DistinguishedFolderIdNameType::TASKS;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    protected static function parentDistinguishedFolderId(): string
+    {
+        return DistinguishedFolderIdNameType::TASKS;
     }
 }

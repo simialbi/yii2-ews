@@ -6,6 +6,13 @@
 
 namespace simialbi\yii2\ews\models;
 
+use Yii;
+use jamesiarmes\PhpEws\Type\TargetFolderIdType;
+use jamesiarmes\PhpEws\Type\EmailAddressType;
+use jamesiarmes\PhpEws\Type\DistinguishedFolderIdType;
+use jamesiarmes\PhpEws\Enumeration\DistinguishedFolderIdNameType;
+use jamesiarmes\PhpEws\Enumeration\CalendarItemUpdateOperationType;
+use jamesiarmes\PhpEws\Enumeration\CalendarItemCreateOrDeleteOperationType;
 use jamesiarmes\PhpEws\Enumeration\BodyTypeType;
 use jamesiarmes\PhpEws\Enumeration\CalendarItemTypeType;
 use jamesiarmes\PhpEws\Enumeration\LegacyFreeBusyType;
@@ -14,6 +21,7 @@ use jamesiarmes\PhpEws\Type\RecurrenceType;
 use Recurr\Rule;
 use simialbi\yii2\ews\ActiveRecord;
 use simialbi\yii2\ews\recurrence\transformers\ExchangeTransformer;
+use yii\base\InvalidConfigException;
 use yii\behaviors\AttributeTypecastBehavior;
 
 /**
@@ -30,6 +38,8 @@ use yii\behaviors\AttributeTypecastBehavior;
  * @property string $body => \jamesiarmes\PhpEws\Type\BodyType:Body._
  * @property string $format => \jamesiarmes\PhpEws\Type\BodyType:Body.BodyType
  * @property string $location => Location
+ * @property string $teamsMeetingUrl join url of a Teams meeting. Setting it adds a join link to the body, sets the
+ * location (if empty) and marks the event as Teams meeting.
  * @property string $type => CalendarItemType
  * @property string|\Recurr\Rule $recurrence => \jamesiarmes\PhpEws\Type\RecurrenceType:Recurrence
  * @property-read boolean $isRecurring => IsRecurring
@@ -49,12 +59,23 @@ use yii\behaviors\AttributeTypecastBehavior;
  */
 class CalendarEvent extends ActiveRecord
 {
+    public const TEAMS_LOCATION = 'Microsoft Teams Meeting';
+
     /**
      * {@inheritDoc}
      */
     public static function modelName(): string
     {
         return CalendarItemType::class;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public static function extendedProperties(): array
+    {
+        // This property makes Outlook show the "Join" button
+        return ['teamsMeetingUrl' => 'SkypeTeamsMeetingUrl'];
     }
 
     /**
@@ -96,6 +117,8 @@ class CalendarEvent extends ActiveRecord
 
             ['recurrence', 'safe'],
 
+            ['teamsMeetingUrl', 'url', 'validSchemes' => ['https']],
+
             ['status', 'default', 'value' => LegacyFreeBusyType::BUSY],
             ['format', 'default', 'value' => BodyTypeType::HTML]
         ];
@@ -103,9 +126,16 @@ class CalendarEvent extends ActiveRecord
 
     /**
      * {@inheritDoc}
+     * @throws InvalidConfigException
      */
     public function beforeSave($insert): bool
     {
+        if (
+            $this->isAttributeChanged('teamsMeetingUrl', false)
+            || ($this->teamsMeetingUrl && $this->isAttributeChanged('body', false))
+        ) {
+            $this->applyTeamsMeeting($insert);
+        }
         if ($this->isAttributeChanged('body', false)) {
             $this->markAttributeDirty('format');
         }
@@ -145,5 +175,121 @@ class CalendarEvent extends ActiveRecord
                 ]
             ]
         ];
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public static function uriPrefixes(): array
+    {
+        return ['calendar', 'item'];
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public static function distinguishedFolderId(): string
+    {
+        return DistinguishedFolderIdNameType::CALENDAR;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public static function createRequestConfig(array $items, array $params): array
+    {
+        $folder = [
+            'class' => DistinguishedFolderIdType::class,
+            'Id' => static::distinguishedFolderId()
+        ];
+        if (!empty($params['mailbox'])) {
+            $folder['Mailbox'] = Yii::createObject([
+                'class' => EmailAddressType::class,
+                'EmailAddress' => $params['mailbox']
+            ]);
+        }
+
+        return array_merge(parent::createRequestConfig($items, $params), [
+            'SendMeetingInvitations' => $params['send']
+                ?? CalendarItemCreateOrDeleteOperationType::SEND_TO_ALL_AND_SAVE_COPY,
+            'SavedItemFolderId' => Yii::createObject([
+                'class' => TargetFolderIdType::class,
+                'DistinguishedFolderId' => Yii::createObject($folder)
+            ])
+        ]);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public static function updateRequestConfig(): array
+    {
+        return [
+            'SendMeetingInvitationsOrCancellations' => CalendarItemUpdateOperationType::SEND_ONLY_TO_CHANGED
+        ];
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public static function deleteRequestConfig(string $id, string $changeKey): array
+    {
+        return array_merge(parent::deleteRequestConfig($id, $changeKey), [
+            'SendMeetingCancellations' => CalendarItemCreateOrDeleteOperationType::SEND_TO_ALL_AND_SAVE_COPY
+        ]);
+    }
+
+    /**
+     * Keep body and location in sync with the Teams meeting url
+     *
+     * @param bool $insert
+     *
+     * @return void
+     * @throws InvalidConfigException|\Exception
+     */
+    private function applyTeamsMeeting(bool $insert): void
+    {
+        $url = $this->teamsMeetingUrl;
+        $oldUrl = $this->getOldAttribute('teamsMeetingUrl');
+        $body = $this->body;
+
+        // Search results don't contain the body, load it to not overwrite it
+        if ($body === null && !$insert) {
+            /** @var static $event */
+            $event = static::find()->where(['id' => $this->id])->one();
+            if ($event !== null) {
+                $body = $event->body;
+                $this->format = $event->format;
+            }
+        }
+        $this->format = $this->format ?: BodyTypeType::HTML;
+        $isHtml = $this->format === BodyTypeType::HTML;
+
+        if ($oldUrl && $oldUrl !== $url) {
+            $body = $isHtml
+                ? preg_replace(
+                    '#<p[^>]*>\s*<a[^>]*href="' . preg_quote(htmlspecialchars($oldUrl), '#') . '"[^>]*>.*?</a>\s*</p>#is',
+                    '',
+                    $body
+                )
+                : str_replace("\n\n" . $oldUrl, '', $body);
+        }
+
+        if ($url) {
+            $needle = $isHtml ? htmlspecialchars($url) : $url;
+            if (!str_contains($body, $needle)) {
+                $link = $isHtml ? '<p><a href="' . $needle . '">Join the meeting</a></p>' : "\n\n" . $url;
+                // Exchange returns whole HTML documents, so the link belongs inside the body tag
+                $position = $isHtml ? strripos($body, '</body>') : false;
+                $body = $position === false ? $body . $link : substr_replace($body, $link, $position, 0);
+            }
+            if (empty($this->location)) {
+                $this->location = self::TEAMS_LOCATION;
+            }
+        } elseif ($this->location === self::TEAMS_LOCATION) {
+            $this->location = '';
+        }
+
+        $this->body = $body;
     }
 }
